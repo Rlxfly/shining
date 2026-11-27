@@ -1,18 +1,19 @@
 plugins {
     id("com.android.application")
     id("kotlin-android")
-    // Flutter Gradle Plugin harus diterapkan setelah Android & Kotlin Gradle plugin
+    // Plugin Flutter harus diterapkan setelah plugin Android dan Kotlin.
     id("dev.flutter.flutter-gradle-plugin")
+    // Aktifkan baris di bawah setelah menjalankan `flutterfire configure`:
+    // id("com.google.gms.google-services")
 }
 
 android {
-    namespace = "com.lampujalan.lampu_jalan_otomatis"
-    // compileSdk 35 dibutuhkan oleh flutter_local_notifications & permission_handler terbaru
+    namespace = "com.pju.lampu_jalan_otomatis"
     compileSdk = 35
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
-        // Wajib diaktifkan untuk flutter_local_notifications (java.time API pada Android lama)
+        // Diperlukan oleh flutter_local_notifications untuk notifikasi terjadwal
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -23,12 +24,12 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.lampujalan.lampu_jalan_otomatis"
-        // minSdk minimal 23 agar semua plugin (Bluetooth Classic, SQLite, Notifikasi) berjalan stabil
+        applicationId = "com.pju.lampu_jalan_otomatis"
         minSdk = 23
         targetSdk = 35
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        multiDexEnabled = true
     }
 
     buildTypes {
@@ -43,6 +44,5 @@ flutter {
 }
 
 dependencies {
-    // Pustaka desugaring untuk flutter_local_notifications
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

@@ -1,25 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/device_state.dart';
+import '../providers/pju_provider.dart';
+import '../theme/app_colors.dart';
+import '../widgets/hero_status_card.dart';
+import '../widgets/pastel_segmented_control.dart';
+import '../widgets/power_halo_button.dart';
+import '../widgets/screen_header.dart';
 
-import '../models/device_status.dart';
-import '../providers/lamp_provider.dart';
-import '../providers/riwayat_provider.dart';
-import '../providers/settings_provider.dart';
-import '../theme/app_theme.dart';
-import '../widgets/connection_chip.dart';
-import '../widgets/device_picker_sheet.dart';
-import '../widgets/error_banner_card.dart';
-import '../widgets/metric_small_card.dart';
-import '../widgets/power_button.dart';
-import '../widgets/status_hero_card.dart';
-
-/// Halaman Beranda utama: sapaan, koneksi, status lampu, mode, kontrol daya,
-/// nilai LDR/ambang batas, serta tombol "Cek status" & "Kirim laporan".
+/// Layar Beranda: sapaan sesuai jam, chip koneksi, kartu hero status,
+/// segmented Otomatis/Manual, tombol daya halo 104 px, dan Cek status / Kirim laporan.
 class HomeScreen extends StatelessWidget {
-  /// Membuat halaman [HomeScreen].
   const HomeScreen({super.key});
 
-  String _greetingText() {
+  String _greetingByHour() {
     final hour = DateTime.now().hour;
     if (hour >= 4 && hour < 11) return 'Selamat pagi';
     if (hour >= 11 && hour < 15) return 'Selamat siang';
@@ -27,328 +21,321 @@ class HomeScreen extends StatelessWidget {
     return 'Selamat malam';
   }
 
-  Rect? _shareOrigin(BuildContext context) {
-    final renderObject = context.findRenderObject();
-    if (renderObject is RenderBox && renderObject.hasSize) {
-      return renderObject.localToGlobal(Offset.zero) & renderObject.size;
-    }
-    return null;
-  }
-
-  Future<void> _showQuickThresholdSheet(
+  void _showSnack(
     BuildContext context,
-    LampProvider lamp,
-  ) async {
-    var draft = lamp.effectiveThreshold.toDouble();
-    final tokens = AppThemeTokens.of(context);
-
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (sheetCtx) {
-        return StatefulBuilder(
-          builder: (ctx, setModalState) {
-            return SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Atur Ambang Batas Cahaya',
-                      style: TextStyle(
-                        color: tokens.textPrimary,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Nilai saat ini: ${draft.round()} (rentang 100 - 900). '
-                      'Jika LDR di bawah nilai ini, lampu menyala otomatis.',
-                      style: TextStyle(
-                        color: tokens.textSecondary,
-                        fontSize: 13,
-                        height: 1.4,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Slider(
-                      min: 100,
-                      max: 900,
-                      divisions: 80,
-                      value: draft,
-                      label: draft.round().toString(),
-                      onChanged: (val) => setModalState(() => draft = val),
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton(
-                      onPressed: () async {
-                        final ok = await lamp.updateThreshold(draft.round());
-                        if (ctx.mounted) {
-                          Navigator.of(ctx).pop();
-                        }
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                ok
-                                    ? 'Ambang batas diatur ke ${draft.round()}'
-                                    : (lamp.activeError?.message ??
-                                        'Gagal mengirim ambang batas'),
-                              ),
-                            ),
-                          );
-                        }
-                      },
-                      child: const Text('Simpan & Kirim ke Arduino'),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
+    String message, {
+    SnackBarAction? action,
+  }) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(message), action: action),
+      );
   }
 
   @override
   Widget build(BuildContext context) {
-    final tokens = AppThemeTokens.of(context);
-    final lamp = context.watch<LampProvider>();
-    final settings = context.watch<SettingsProvider>().settings;
-    final riwayat = context.read<RiwayatProvider>();
+    final provider = context.watch<PjuProvider>();
+    final status = provider.status;
+    final isOffline = provider.isOffline || provider.isDeviceHeartbeatOffline;
+    final isBusy = provider.syncStatus.phase == SyncPhase.sending;
 
-    final status = lamp.latestStatus;
-    final isConnected = lamp.connectionStatus.isConnected;
-    final currentMode = status?.mode ?? LampMode.auto;
-    final currentThreshold = lamp.effectiveThreshold;
-    final deviceLabel =
-        lamp.connectedDevice?.name ?? settings.lastDeviceName;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(20, 18, 20, 28),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ScreenHeader(
+            subtitle: _greetingByHour(),
+            title: 'Lampu Jalan',
+            trailing: _ConnectionChip(
+              deviceId: provider.settings.activeDeviceId,
+              isOffline: isOffline,
+              isMock: provider.isMockMode,
+            ),
+          ),
 
-    return SafeArea(
-      child: RefreshIndicator(
-        onRefresh: () async {
-          if (isConnected) {
-            await lamp.refreshStatus();
-          } else {
-            await lamp.tryAutoReconnect();
-          }
-        },
-        child: SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 680),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // 1. Sapaan + Judul + Chip Status Koneksi
-                  Text(
-                    _greetingText(),
-                    style: TextStyle(
-                      color: tokens.textSecondary,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
+          if (provider.errorBanner != null || isOffline) ...[
+            const SizedBox(height: 14),
+            _StatusNoticeBanner(
+              message: provider.errorBanner ??
+                  'Perangkat tidak mengirim heartbeat > 30 detik. Seluruh kontrol dinonaktifkan.',
+            ),
+          ],
+
+          const SizedBox(height: 20),
+
+          // Kartu hero status lampu & intensitas cahaya LDR
+          HeroStatusCard(
+            status: status,
+            isOffline: isOffline,
+          ),
+
+          const SizedBox(height: 20),
+
+          // Segmented control Otomatis / Manual
+          PastelSegmentedControl<ControlMode>(
+            enabled: !provider.controlsDisabled && !isBusy,
+            selectedValue: status.mode,
+            items: const [
+              SegmentedItem(value: ControlMode.auto, label: 'Otomatis'),
+              SegmentedItem(value: ControlMode.manual, label: 'Manual'),
+            ],
+            onChanged: (mode) async {
+              if (mode == status.mode) return;
+              final ok = await provider.changeMode(mode);
+              if (!context.mounted) return;
+              if (ok) {
+                _showSnack(context, 'Mode diubah ke ${mode.label}');
+              } else {
+                _showSnack(
+                  context,
+                  provider.syncStatus.message,
+                  action: SnackBarAction(
+                    label: 'Coba lagi',
+                    onPressed: () => provider.retryLastCommand(),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'Lampu Jalan Otomatis',
-                    style: TextStyle(
-                      color: tokens.textPrimary,
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
+                );
+              }
+            },
+          ),
+
+          const SizedBox(height: 24),
+
+          // Tombol daya bulat 104 px dengan tiga lingkaran halo bertingkat
+          Center(
+            child: PowerHaloButton(
+              isLampOn: status.lamp == LampState.on,
+              isManualMode: status.mode == ControlMode.manual,
+              isOffline: provider.controlsDisabled,
+              isBusy: isBusy,
+              onTap: () async {
+                if (provider.controlsDisabled) {
+                  _showSnack(
+                    context,
+                    'Perangkat sedang offline atau tidak ada internet.',
+                  );
+                  return;
+                }
+                if (status.mode == ControlMode.auto) {
+                  _showSnack(context, 'Pindah ke mode Manual dulu');
+                  return;
+                }
+
+                final target = status.lamp == LampState.on
+                    ? LampState.off
+                    : LampState.on;
+                final ok = await provider.setLamp(target);
+                if (!context.mounted) return;
+                if (ok) {
+                  _showSnack(
+                    context,
+                    target == LampState.on
+                        ? 'Lampu berhasil dinyalakan'
+                        : 'Lampu berhasil dipadamkan',
+                  );
+                } else {
+                  _showSnack(
+                    context,
+                    provider.syncStatus.message,
+                    action: SnackBarAction(
+                      label: 'Coba lagi',
+                      onPressed: () => provider.retryLastCommand(),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: ConnectionChip(
-                      status: lamp.connectionStatus,
-                      deviceName: deviceLabel,
-                      isSimulationMode: lamp.isSimulationMode,
-                      onTap: () => DevicePickerSheet.show(context),
-                    ),
-                  ),
+                  );
+                }
+              },
+            ),
+          ),
 
-                  // Penanganan Error Jelas (Bluetooth mati / izin / putus / timeout 3 dtk)
-                  if (lamp.activeError != null) ...[
-                    const SizedBox(height: 16),
-                    ErrorBannerCard(
-                      error: lamp.activeError!,
-                      onRetry: () => lamp.retryLastAction(),
-                      onOpenSettings: lamp.activeError!.canOpenSettings
-                          ? () => lamp.openSystemAppSettings()
-                          : null,
-                      onDismiss: () => lamp.clearError(),
-                    ),
-                  ],
+          const SizedBox(height: 26),
 
-                  const SizedBox(height: 18),
-
-                  // 2. Kartu Status Berwarna 0xFF808EFF
-                  StatusHeroCard(
-                    status: status,
-                    isConnected: isConnected,
-                  ),
-
-                  const SizedBox(height: 20),
-
-                  // 3. Pilihan Mode Otomatis / Manual (SegmentedButton)
-                  SegmentedButton<LampMode>(
-                    showSelectedIcon: false,
-                    segments: const <ButtonSegment<LampMode>>[
-                      ButtonSegment<LampMode>(
-                        value: LampMode.auto,
-                        icon: Icon(Icons.auto_mode_rounded),
-                        label: Text('Otomatis'),
-                      ),
-                      ButtonSegment<LampMode>(
-                        value: LampMode.manual,
-                        icon: Icon(Icons.touch_app_rounded),
-                        label: Text('Manual'),
-                      ),
-                    ],
-                    selected: <LampMode>{currentMode},
-                    onSelectionChanged: isConnected && !lamp.isBusy
-                        ? (selection) async {
-                            final nextMode = selection.first;
-                            if (nextMode == currentMode) return;
-                            final ok = await lamp.setMode(nextMode);
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    ok
-                                        ? 'Mode diubah ke ${nextMode.labelId}'
-                                        : (lamp.activeError?.message ??
-                                            'Gagal mengubah mode'),
-                                  ),
-                                ),
-                              );
+          // Dua tombol aksi bawah: Cek status & Kirim laporan
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 52,
+                  child: OutlinedButton.icon(
+                    onPressed: provider.isCheckingStatus
+                        ? null
+                        : () async {
+                            final err = await provider.checkStatusNow();
+                            if (!context.mounted) return;
+                            if (err != null) {
+                              _showSnack(context, err);
+                            } else {
+                              _showSnack(context, 'Status terbaru berhasil dimuat');
                             }
-                          }
-                        : null,
-                  ),
-
-                  const SizedBox(height: 24),
-
-                  // 4. Tombol Daya Bulat Besar (92 px)
-                  Center(
-                    child: PowerButton(
-                      isLampOn: status?.isLampOn ?? false,
-                      mode: currentMode,
-                      isConnected: isConnected,
-                      isBusy: lamp.isBusy,
-                      onPressed: () async {
-                        final ok = await lamp.toggleLampManual();
-                        if (context.mounted) {
-                          final isNowOn = lamp.latestStatus?.isLampOn ?? false;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                ok
-                                    ? (isNowOn
-                                        ? 'Lampu berhasil dinyalakan'
-                                        : 'Lampu berhasil dimatikan')
-                                    : (lamp.activeError?.message ??
-                                        'Perintah lampu gagal'),
-                              ),
+                          },
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: context.cardColor,
+                      foregroundColor: context.textPrimary,
+                      side: const BorderSide(
+                        color: AppColors.primary,
+                        width: 1.5,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                    ),
+                    icon: provider.isCheckingStatus
+                        ? SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: context.textPrimary,
                             ),
-                          );
-                        }
-                      },
+                          )
+                        : const Icon(Icons.sync_rounded, size: 19),
+                    label: const Text(
+                      'Cek status',
+                      style: TextStyle(fontWeight: FontWeight.w700),
                     ),
                   ),
-
-                  const SizedBox(height: 24),
-
-                  // 5. Dua Kartu Kecil (Nilai LDR & Ambang Batas)
-                  Row(
-                    children: [
-                      Expanded(
-                        child: MetricSmallCard(
-                          icon: Icons.wb_sunny_outlined,
-                          label: 'Nilai LDR',
-                          value: status != null ? '${status.ldrValue}' : '--',
-                          subtitle: status != null
-                              ? '${status.lightConditionLabel} (0 - 1023)'
-                              : 'Menunggu data',
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Container(
+                  height: 52,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.withOpacityCompat(
+                          AppColors.primary,
+                          0.34,
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: MetricSmallCard(
-                          icon: Icons.tune_rounded,
-                          label: 'Ambang Batas',
-                          value: '$currentThreshold',
-                          subtitle: 'Ketuk untuk atur',
-                          onTap: () => _showQuickThresholdSheet(context, lamp),
-                        ),
+                        blurRadius: 14,
+                        offset: const Offset(0, 6),
                       ),
                     ],
                   ),
-
-                  const SizedBox(height: 20),
-
-                  // 6. Dua Tombol Utama: "Cek status" & "Kirim laporan"
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: lamp.isBusy
-                              ? null
-                              : () async {
-                                  if (!isConnected) {
-                                    await DevicePickerSheet.show(context);
-                                    return;
-                                  }
-                                  final ok = await lamp.refreshStatus();
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          ok
-                                              ? 'Status terbaru berhasil diterima'
-                                              : (lamp.activeError?.message ??
-                                                  'Gagal memperbarui status'),
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                },
-                          icon: const Icon(Icons.sync_rounded, size: 19),
-                          label: const Text('Cek status'),
-                        ),
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      await provider.shareActivityReport();
+                    },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: AppColors.primary,
+                      foregroundColor: AppColors.textOnPastel,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(18),
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Builder(
-                          builder: (btnCtx) => FilledButton.icon(
-                            onPressed: () async {
-                              await riwayat.shareSummaryReport(
-                                sharePositionOrigin: _shareOrigin(btnCtx),
-                              );
-                            },
-                            icon: const Icon(Icons.share_rounded, size: 19),
-                            label: const Text('Kirim laporan'),
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
+                    icon: const Icon(Icons.ios_share_rounded, size: 19),
+                    label: const Text(
+                      'Kirim laporan',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
                   ),
-                ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ConnectionChip extends StatelessWidget {
+  final String deviceId;
+  final bool isOffline;
+  final bool isMock;
+
+  const _ConnectionChip({
+    required this.deviceId,
+    required this.isOffline,
+    required this.isMock,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final bgColor = isOffline
+        ? (context.isDark
+            ? AppColors.withOpacityCompat(AppColors.danger, 0.28)
+            : AppColors.dangerSoft)
+        : AppColors.secondary;
+
+    final dotColor = isOffline ? AppColors.danger : const Color(0xFF16A34A);
+
+    final textColor =
+        isOffline && context.isDark ? Colors.white : AppColors.textOnPastel;
+
+    return Container(
+      constraints: const BoxConstraints(minHeight: 36),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: dotColor,
+            ),
+          ),
+          const SizedBox(width: 7),
+          Text(
+            isOffline
+                ? 'Offline'
+                : (isMock ? '$deviceId • Sim' : deviceId),
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: textColor,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatusNoticeBanner extends StatelessWidget {
+  final String message;
+
+  const _StatusNoticeBanner({required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: context.isDark
+            ? AppColors.withOpacityCompat(AppColors.danger, 0.20)
+            : AppColors.dangerSoft,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: AppColors.withOpacityCompat(AppColors.danger, 0.40),
+        ),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.wifi_off_rounded,
+            size: 19,
+            color: AppColors.danger,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: context.isDark ? Colors.white : AppColors.textOnPastel,
               ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }

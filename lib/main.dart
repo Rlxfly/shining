@@ -1,93 +1,75 @@
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:provider/provider.dart';
-
-import 'providers/lamp_provider.dart';
-import 'providers/riwayat_provider.dart';
-import 'providers/settings_provider.dart';
-import 'repositories/riwayat_repository.dart';
-import 'screens/main_navigation_screen.dart';
+import 'firebase_options.dart';
+import 'providers/pju_provider.dart';
+import 'repositories/device_repository.dart';
+import 'repositories/firebase_device_repository.dart';
+import 'repositories/mock_device_repository.dart';
+import 'screens/main_shell.dart';
+import 'services/db_service.dart';
+import 'services/location_service.dart';
 import 'services/notification_service.dart';
+import 'services/preferences_service.dart';
 import 'theme/app_theme.dart';
+
+/// Aktifkan mode simulasi tanpa hardware dengan:
+/// `flutter run --dart-define=USE_MOCK=true`
+const bool kUseMock = bool.fromEnvironment('USE_MOCK', defaultValue: false);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Inisialisasi format tanggal Indonesia dan notifikasi lokal sebelum aplikasi berjalan.
-  await initializeDateFormatting('id_ID');
-  await NotificationService.instance.init();
+  // Inisialisasi format tanggal Bahasa Indonesia (WIB)
+  await initializeDateFormatting('id_ID', null);
 
-  final settingsProvider = SettingsProvider();
-  await settingsProvider.loadSettings();
+  if (!kUseMock) {
+    await Firebase.initializeApp(
+      options: DefaultFirebaseOptions.currentPlatform,
+    );
+  }
 
-  final riwayatRepository = SqliteRiwayatRepository();
-  final riwayatProvider = RiwayatProvider(repository: riwayatRepository);
-  await riwayatProvider.loadRiwayat();
-
-  final lampProvider = LampProvider(
-    settingsProvider: settingsProvider,
-    riwayatProvider: riwayatProvider,
-  );
-  // Jalankan koneksi awal / auto-reconnect tanpa menghambat render frame pertama.
-  lampProvider.initialize();
+  final DeviceRepository repository = kUseMock
+      ? MockDeviceRepository()
+      : FirebaseDeviceRepository();
 
   runApp(
     LampuJalanApp(
-      settingsProvider: settingsProvider,
-      riwayatProvider: riwayatProvider,
-      lampProvider: lampProvider,
+      repository: repository,
+      isMockMode: kUseMock,
     ),
   );
 }
 
-/// Root widget aplikasi mobile "Lampu Jalan Otomatis".
 class LampuJalanApp extends StatelessWidget {
-  /// Membuat [LampuJalanApp] dengan provider yang telah disiapkan.
+  final DeviceRepository repository;
+  final bool isMockMode;
+
   const LampuJalanApp({
     super.key,
-    required this.settingsProvider,
-    required this.riwayatProvider,
-    required this.lampProvider,
+    required this.repository,
+    required this.isMockMode,
   });
-
-  /// Provider pengaturan aplikasi.
-  final SettingsProvider settingsProvider;
-
-  /// Provider data laporan dan SQLite riwayat.
-  final RiwayatProvider riwayatProvider;
-
-  /// Provider koneksi Bluetooth/simulasi dan status lampu jalan.
-  final LampProvider lampProvider;
 
   @override
   Widget build(BuildContext context) {
-    return MultiProvider(
-      providers: [
-        ChangeNotifierProvider<SettingsProvider>.value(value: settingsProvider),
-        ChangeNotifierProvider<RiwayatProvider>.value(value: riwayatProvider),
-        ChangeNotifierProvider<LampProvider>.value(value: lampProvider),
-      ],
-      child: Consumer<SettingsProvider>(
-        builder: (context, settings, _) {
-          return MaterialApp(
-            title: 'Lampu Jalan Otomatis',
-            debugShowCheckedModeBanner: false,
-            theme: AppTheme.lightTheme,
-            darkTheme: AppTheme.darkTheme,
-            themeMode: settings.themeMode,
-            locale: const Locale('id', 'ID'),
-            supportedLocales: const <Locale>[
-              Locale('id', 'ID'),
-            ],
-            localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
-              GlobalMaterialLocalizations.delegate,
-              GlobalWidgetsLocalizations.delegate,
-              GlobalCupertinoLocalizations.delegate,
-            ],
-            home: const MainNavigationScreen(),
-          );
-        },
+    return ChangeNotifierProvider<PjuProvider>(
+      create: (_) => PjuProvider(
+        repository: repository,
+        dbService: DbService(),
+        preferencesService: PreferencesService(),
+        locationService: LocationService(),
+        notificationService: NotificationService(),
+        isMockMode: isMockMode,
+      )..initialize(),
+      child: MaterialApp(
+        title: 'Lampu Jalan Otomatis',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: ThemeMode.system,
+        home: const MainShell(),
       ),
     );
   }

@@ -1,0 +1,28 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "devices": {
+      "$deviceId": {
+        ".read": "auth != null",
+        "status": {
+          ".write": "auth != null && (auth.token.device_id == $deviceId || auth.token.role == 'device')"
+        },
+        "ack": {
+          ".write": "auth != null && (auth.token.device_id == $deviceId || auth.token.role == 'device')"
+        },
+        "info": {
+          ".write": "auth != null && (auth.token.device_id == $deviceId || auth.token.role == 'device')"
+        },
+        "command": {
+          ".write": "auth != null",
+          ".validate": "newData.hasChildren(['id']) && newData.child('id').isString()"
+        },
+        "location": {
+          ".write": "auth != null",
+          ".validate": "newData.hasChildren(['lat', 'lng', 'label']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && newData.child('label').isString()"
+        }
+      }
+    }
+  }
+}
